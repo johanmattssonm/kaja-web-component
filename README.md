@@ -100,3 +100,22 @@ pub fn init() {
 ```html
 <main-component test="false"></main-component>
 ```
+## Attribute Naming
+
+You can also make the attribute use kebab case like this:
+
+```rust
+use kaja_web::prelude::*;
+
+#[component("main-component")]
+struct Main {
+    #[attribute("test-parameter")]
+    test_parameter: u32,
+}
+```
+
+That make acces to the `test-parameter` look like this:
+
+```rust
+let val = component.get_attribute::<u32>("test-parameter");
+```
