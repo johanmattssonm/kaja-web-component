@@ -119,3 +119,63 @@ That make acces to the `test-parameter` look like this:
 ```rust
 let val = component.get_attribute::<u32>("test-parameter");
 ```
+
+## Sending Structs as JSON String in Attribute
+
+Serialize structs to send them to a component as JSON.
+
+```rust
+let content = html! {{
+<div>
+    <rust>
+        let json_object = serde_json::to_string(&row).unwrap();
+
+        <markup>
+            <table-row row="$json_row"></table-row>
+        </markup>
+    </rust>
+</div>
+}};
+```
+
+Receiving the JSON object in a web compoent.
+
+```rust
+#[derive(Serialize, Deserialize)]
+struct TableRow {
+    cols: Vec<String>,
+}
+
+impl Component for TableRowComponent {
+    fn connected(&self) {
+        self.update_row();
+    }
+
+    fn attribute_changed(&self, _name: &str, _old_value: &str, _new_value: &str) {
+        self.update_row();
+    }
+}
+
+impl TableRowComponent {
+    fn update_row(&self) {
+        let row_attribute = self.get_attribute::<Row>("row");
+
+        if row_attribute.is_none() {
+            error!("No row data");
+            return;
+        }
+
+        let row = row_attribute.unwrap();
+        
+        // Process row and columns here.
+    }
+}
+```
+
+## Home Page
+https://kajacode.com/kajaweb.html
+
+## Author and Contact
+- Written by Johan Mattsson
+- johan.mattsson.m@gmail.com
+- https://kajacode.com
