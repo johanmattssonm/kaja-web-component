@@ -576,13 +576,13 @@ fn create_component(struct_item: &ItemStruct) -> proc_macro2::TokenStream {
                 let encoded = ::kaja_web::serde_json::to_string(value);
 
                 if encoded.is_err() {
-                    return Err(kaja_web::Error::Other("Attribute serialization failed.".into()));
+                    return Err(kaja_web::Error::Attribute("Attribute serialization failed.".into()));
                 }
 
                 let encoded = encoded.unwrap();
                 match ::kaja_web::serde_json::from_str::<T>(&encoded) {
                     Ok(value) => Ok(value),
-                    Err(_) => Err(kaja_web::Error::Other(
+                    Err(_) => Err(kaja_web::Error::Attribute(
                         "Attribute parsing failed.".into(),
                     )),
                 }
@@ -758,26 +758,26 @@ fn create_component(struct_item: &ItemStruct) -> proc_macro2::TokenStream {
 
                 if element.is_none() {
                     error!("Element not found for id:", id, "in set_attribute");
-                    return Err(Error::Other("No elements found".into()));
+                    return Err(Error::Attribute("No elements found".into()));
                 }
 
                 if !Self::observed_attributes().contains(&name) {
                     error!("Attribute not observed:", name, "in set_attribute");
-                    return Err(Error::Other("Attribute not observed".into()));
+                    return Err(Error::Attribute("Attribute not observed".into()));
                 }
 
                 let valid = self.is_valid_attribute(name, value);
 
                 if !valid {
                     error!("Invalid type for attribute value:", value, "for name", name, "in set_attribute");
-                    return Err(Error::Other("Attribute type invalid".into()));
+                    return Err(Error::Attribute("Attribute type invalid".into()));
                 }
 
                 let res = element.unwrap().set_attribute(name, value);
 
                 if res.is_err() {
                     error!("Failed to set attribute:", name, "in set_attribute");
-                    return Err(Error::Other("Failed to set attribute.".into()));
+                    return Err(Error::Attribute("Failed to set attribute.".into()));
                 }
 
                 Ok(())
