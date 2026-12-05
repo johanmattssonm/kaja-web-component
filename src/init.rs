@@ -116,7 +116,7 @@ fn attach_quote(atach_state_js_fn: &str, struct_name: &Ident) -> proc_macro2::To
             if let Some(component) = #component_name::get_component(&id) {
                 component.connected();
             } else {
-                error!("Component id not found in connect.", id.clone());
+                ::gloo::console::error!("Component id not found in connect.", id.clone());
             }
         }
     };
@@ -142,7 +142,7 @@ fn detach_quote(detach_state_js_fn: &str, struct_name: &Ident) -> proc_macro2::T
                     store.borrow_mut().remove(&wasm_id);
                 });
             } else {
-                error!("Component id not found in disconnected.", wasm_id.clone());
+                ::gloo::console::error!("Component id not found in disconnected.", wasm_id.clone());
             }
         }
     };
@@ -166,7 +166,7 @@ fn validate_attribute_quote(
                 return component.is_valid_attribute(name.as_str(), value.as_str());
             }
 
-            error!("No component found for", wasm_id.clone());
+            ::gloo::console::error!("No component found for", wasm_id.clone());
             false
         }
     };
@@ -205,7 +205,7 @@ fn changed_quote(changed_state_js_fn: &str, struct_name: &Ident) -> proc_macro2:
                 component.internal_attributes_update(name, &from, &to);
                 component.attribute_changed(name, &from, &to);
             } else {
-                error!("Component id not found in changed attribute.", element_id.clone());
+                ::gloo::console::error!("Component id not found in changed attribute.", element_id.clone());
             }
         }
     };
@@ -397,7 +397,7 @@ fn create_class(
             let class = component.call0(&JsValue::NULL);
 
             if class.is_err() {
-                error!("Failed to register class for {}", #tag);
+                ::gloo::console::error!("Failed to register class for {}", #tag);
                 return;
             }
 
@@ -406,7 +406,7 @@ fn create_class(
             let result = registry.define(#tag, &class_fn.unchecked_into());
 
             if result.is_err() {
-                error!("Failed to register component", #tag);
+                ::gloo::console::error!("Failed to register component", #tag);
             }
         }
     };
@@ -534,7 +534,7 @@ fn create_component(struct_item: &ItemStruct) -> proc_macro2::TokenStream {
                 match name {
                     #setter_arms
                     _ => {
-                        error!("No field", name, "in", #struct_name_lit, "can't set it to", value);
+                        ::gloo::console::error!("No field", name, "in", #struct_name_lit, "can't set it to", value);
                         return Err(kaja_web::Error::new("Component attribute is missing or not tagged with #[attribute]"));
                     }
                 }
@@ -558,7 +558,7 @@ fn create_component(struct_item: &ItemStruct) -> proc_macro2::TokenStream {
                 match name {
                     #getter_arms
                     _ => {
-                        error!("No field", name, "in", #struct_name_lit, "can't get it");
+                        ::gloo::console::error!("No field", name, "in", #struct_name_lit, "can't get it");
                         None
                     }
                 }
@@ -616,7 +616,7 @@ fn create_component(struct_item: &ItemStruct) -> proc_macro2::TokenStream {
                 let component = #component_ident::get_component(&id);
 
                 if component.is_none() {
-                    error!("Failed to register component.");
+                    ::gloo::console::error!("Failed to register component.");
                     return;
                 }
 
@@ -682,7 +682,7 @@ fn create_component(struct_item: &ItemStruct) -> proc_macro2::TokenStream {
                 let attr = self.attribute_values.borrow();
 
                 if attr.validate_test_attribute(name, value).is_err() {
-                    error!("Failed to parse attribute:", name, "with value:", value, "in set_attribute");
+                    ::gloo::console::error!("Failed to parse attribute:", name, "with value:", value, "in set_attribute");
                     return false;
                 }
 
@@ -757,26 +757,26 @@ fn create_component(struct_item: &ItemStruct) -> proc_macro2::TokenStream {
                 let element = get_element_by_id(&id);
 
                 if element.is_none() {
-                    error!("Element not found for id:", id, "in set_attribute");
+                    ::gloo::console::error!("Element not found for id:", id, "in set_attribute");
                     return Err(Error::Attribute("No elements found".into()));
                 }
 
                 if !Self::observed_attributes().contains(&name) {
-                    error!("Attribute not observed:", name, "in set_attribute");
+                    ::gloo::console::error!("Attribute not observed:", name, "in set_attribute");
                     return Err(Error::Attribute("Attribute not observed".into()));
                 }
 
                 let valid = self.is_valid_attribute(name, value);
 
                 if !valid {
-                    error!("Invalid type for attribute value:", value, "for name", name, "in set_attribute");
+                    ::gloo::console::error!("Invalid type for attribute value:", value, "for name", name, "in set_attribute");
                     return Err(Error::Attribute("Attribute type invalid".into()));
                 }
 
                 let res = element.unwrap().set_attribute(name, value);
 
                 if res.is_err() {
-                    error!("Failed to set attribute:", name, "in set_attribute");
+                    ::gloo::console::error!("Failed to set attribute:", name, "in set_attribute");
                     return Err(Error::Attribute("Failed to set attribute.".into()));
                 }
 
@@ -797,7 +797,7 @@ fn create_component(struct_item: &ItemStruct) -> proc_macro2::TokenStream {
                 match #struct_ident::parse_attribute_value::<T>(&value) {
                     Ok(value) => Some(value),
                     Err(_) => {
-                        error!("Failed to parse attribute:", name, "in", #struct_name_lit);
+                        ::gloo::console::error!("Failed to parse attribute:", name, "in", #struct_name_lit);
                         None
                     }
                 }
