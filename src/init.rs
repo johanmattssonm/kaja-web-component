@@ -530,12 +530,12 @@ fn create_component(struct_item: &ItemStruct) -> proc_macro2::TokenStream {
             }
 
             #[allow(unreachable_code)]
-            fn try_set_test_attribute(&mut self, name: &str, value: &str) -> ::kaja_web::Result<()> {
+            fn try_set_test_attribute(&mut self, name: &str, value: &str) -> std::result::Result<(), kaja_web::Error> {
                 match name {
                     #setter_arms
                     _ => {
                         error!("No field", name, "in", #struct_name_lit, "can't set it to", value);
-                        return Err(::kaja_web::Error);
+                        return Err(kaja_web::Error::new("Component attribute is missing or not tagged with #[attribute]"));
                     }
                 }
 
@@ -543,7 +543,7 @@ fn create_component(struct_item: &ItemStruct) -> proc_macro2::TokenStream {
             }
 
             #[allow(unreachable_code)]
-            fn validate_test_attribute(&self, name: &str, value: &str) -> ::kaja_web::Result<()> {
+            fn validate_test_attribute(&self, name: &str, value: &str) -> std::result::Result<(), kaja_web::Error> {
                 match name {
                     #validator_arms
                     _ => {
@@ -568,13 +568,24 @@ fn create_component(struct_item: &ItemStruct) -> proc_macro2::TokenStream {
                 return self.get_attribute(name).unwrap_or_default();
             }
 
-            fn parse_attribute_value<T: ::kaja_web::serde::de::DeserializeOwned>(value: &str) -> ::kaja_web::Result<T> {
+            fn parse_attribute_value<T: ::kaja_web::serde::de::DeserializeOwned>(value: &str) -> std::result::Result<T, kaja_web::Error> {
                 if let Ok(parsed) = ::kaja_web::serde_json::from_str::<T>(value) {
                     return Ok(parsed);
                 }
 
-                let encoded = ::kaja_web::serde_json::to_string(value).map_err(|_| ::kaja_web::Error)?;
-                ::kaja_web::serde_json::from_str::<T>(&encoded).map_err(|_| ::kaja_web::Error)
+                let encoded = ::kaja_web::serde_json::to_string(value);
+
+                if encoded.is_err() {
+                    return Err(kaja_web::Error::Other("Attribute serialization failed.".into()));
+                }
+
+                let encoded = encoded.unwrap();
+                match ::kaja_web::serde_json::from_str::<T>(&encoded) {
+                    Ok(value) => Ok(value),
+                    Err(_) => Err(kaja_web::Error::Other(
+                        "Attribute parsing failed.".into(),
+                    )),
+                }
             }
 
             fn to_attribute_string<T: ::kaja_web::serde::Serialize>(value: &T) -> Option<String> {
@@ -656,14 +667,14 @@ fn create_component(struct_item: &ItemStruct) -> proc_macro2::TokenStream {
                 attr.set_test_attribute(name, new_value);
             }
 
-            fn set_attribute<T>(&self, name: &str, value: T) -> Result<()>
+            fn set_attribute<T>(&self, name: &str, value: T) -> std::result::Result<(), kaja_web::Error>
             where
                 T: ToString,
             {
                 <Self as ::kaja_web::ComponentHandle>::set_attribute(self, name, value)
             }
 
-            fn set_attribute_string(&self, name: &str, value: &str) -> Result<()> {
+            fn set_attribute_string(&self, name: &str, value: &str) -> std::result::Result<(), kaja_web::Error> {
                 <Self as ::kaja_web::ComponentHandle>::set_attribute_string(self, name, value)
             }
 
@@ -733,7 +744,7 @@ fn create_component(struct_item: &ItemStruct) -> proc_macro2::TokenStream {
         impl ::kaja_web::ComponentHandle for #component_ident {
             type State = #struct_ident;
 
-            fn set_attribute<T>(&self, name: &str, value: T) -> Result<()>
+            fn set_attribute<T>(&self, name: &str, value: T) -> std::result::Result<(), kaja_web::Error>
             where
                 T: ToString,
             {
@@ -741,32 +752,32 @@ fn create_component(struct_item: &ItemStruct) -> proc_macro2::TokenStream {
                 self.set_attribute_string(name, &value)
             }
 
-            fn set_attribute_string(&self, name: &str, value: &str) -> Result<()> {
+            fn set_attribute_string(&self, name: &str, value: &str) -> std::result::Result<(), kaja_web::Error> {
                 let id = self.get_id();
                 let element = get_element_by_id(&id);
 
                 if element.is_none() {
                     error!("Element not found for id:", id, "in set_attribute");
-                    return Err(Error);
+                    return Err(Error::Other("No elements found".into()));
                 }
 
                 if !Self::observed_attributes().contains(&name) {
                     error!("Attribute not observed:", name, "in set_attribute");
-                    return Err(Error);
+                    return Err(Error::Other("Attribute not observed".into()));
                 }
 
                 let valid = self.is_valid_attribute(name, value);
 
                 if !valid {
                     error!("Invalid type for attribute value:", value, "for name", name, "in set_attribute");
-                    return Err(Error);
+                    return Err(Error::Other("Attribute type invalid".into()));
                 }
 
                 let res = element.unwrap().set_attribute(name, value);
 
                 if res.is_err() {
                     error!("Failed to set attribute:", name, "in set_attribute");
-                    return Err(Error);
+                    return Err(Error::Other("Failed to set attribute.".into()));
                 }
 
                 Ok(())
