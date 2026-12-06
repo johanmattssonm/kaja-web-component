@@ -66,7 +66,7 @@ pub fn component_impl(attr: pm::TokenStream, item: pm::TokenStream) -> pm::Token
     let observed_fn = observed_quote(&observed_js, struct_ident);
     let changed_fn = changed_quote(&changed_js, struct_ident);
     let component_impl = component_impl_quote(struct_ident);
-    let component_methods = create_component(&component_struct_item);
+    let component_methods = create_component(&component_struct_item, &tag_lit);
     let validate_attribute_fn = validate_attribute_quote(&validate_attribute_js, struct_ident);
 
     let expanded = quote! {
@@ -444,7 +444,7 @@ fn attribute_name_for_field(field: &syn::Field) -> Option<String> {
     }
 }
 
-fn create_component(struct_item: &ItemStruct) -> proc_macro2::TokenStream {
+fn create_component(struct_item: &ItemStruct, tag_lit: &LitStr) -> proc_macro2::TokenStream {
     let struct_ident = &struct_item.ident;
     let struct_ref_container =
         Ident::new(&format!("{}RefContainer", struct_ident), Span::call_site());
@@ -522,6 +522,20 @@ fn create_component(struct_item: &ItemStruct) -> proc_macro2::TokenStream {
         thread_local! {
             static #store_ident: std::cell::RefCell<std::collections::HashMap<String, std::rc::Rc<std::cell::RefCell<#struct_ref_container>>>> =
                 std::cell::RefCell::new(std::collections::HashMap::new());
+        }
+
+        impl ::kaja_web::ComponentTag for #component_ident {
+            fn get_tag_name() -> &'static str {
+                return #tag_lit;
+            }
+
+            fn get_component(id: &str) -> Option<#component_ident> {
+                #component_ident::get_component(&id)
+            }
+
+            fn get_id(&self) -> String {
+                self.get_id()
+            }
         }
 
         impl #struct_ident {
