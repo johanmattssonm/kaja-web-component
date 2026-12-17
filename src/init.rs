@@ -517,6 +517,7 @@ fn create_component(struct_item: &ItemStruct, tag_lit: &LitStr) -> proc_macro2::
     };
 
     let struct_name_lit = LitStr::new(&struct_ident.to_string(), Span::call_site());
+    let vis = &struct_item.vis;
 
     let expanded = quote! {
         thread_local! {
@@ -650,7 +651,7 @@ fn create_component(struct_item: &ItemStruct, tag_lit: &LitStr) -> proc_macro2::
         static #observed_attributes_const: &[&str] = &[#observed_attributes];
 
         #[derive(Default)]
-        struct #component_ident {
+        #vis struct #component_ident {
             handle: std::rc::Rc<std::cell::RefCell<#struct_ref_container>>,
             attribute_values: std::rc::Rc<std::cell::RefCell<#struct_ident>>,
         }
