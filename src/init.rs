@@ -745,14 +745,14 @@ fn create_component(struct_item: &ItemStruct, tag_lit: &LitStr) -> proc_macro2::
                 <Self as ::kaja_web::ComponentHandle>::get_id(self)
             }
 
-            fn get_content(&self) -> Option<String> {
+            fn try_get_content(&self) -> Option<String> {
                 let id = self.get_id();
                 let tag = get_element_by_id(&id)?;
                 Some(tag.inner_html())
             }
 
-            fn try_get_content(&self) -> String {
-                self.get_content().unwrap_or_default()
+            fn get_content(&self) -> String {
+                self.try_get_content().unwrap_or_default()
             }
         }
 
@@ -850,11 +850,11 @@ fn create_component(struct_item: &ItemStruct, tag_lit: &LitStr) -> proc_macro2::
                 self.handle.borrow().id.clone()
             }
 
-            fn get_content(&self) -> Option<String> {
+            fn get_content(&self) -> String {
                 #component_ident::get_content(self)
             }
 
-            fn try_get_content(&self) -> String {
+            fn try_get_content(&self) -> Option<String> {
                 #component_ident::try_get_content(self)
             }
         }
