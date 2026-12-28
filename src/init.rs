@@ -491,7 +491,7 @@ fn attribute_name_for_field(field: &syn::Field) -> Option<(String, bool)> {
     Some((name, has_getter))
 }
 
-/// Generates `set_<field>` and, when `#[getter]` is present, `get_<field>`.
+/// Generates `set_<field>` and `get_<field>` only when `#[getter]` is present.
 fn attribute_accessor_quote(
     struct_ident: &Ident,
     field_ident: &Ident,
@@ -499,12 +499,14 @@ fn attribute_accessor_quote(
     attribute_name: &str,
     has_getter: bool,
 ) -> proc_macro2::TokenStream {
+    if !has_getter {
+        return quote! {};
+    }
+
     let setter_ident = Ident::new(&format!("set_{}", field_ident), field_ident.span());
     let getter_ident = Ident::new(&format!("get_{}", field_ident), field_ident.span());
 
-    let getter = if !has_getter {
-        quote! {}
-    } else if is_option(field_ty) {
+    let getter = if is_option(field_ty) {
         quote! {
             fn #getter_ident(&self) -> #field_ty {
                 self.borrow().#field_ident.clone()
