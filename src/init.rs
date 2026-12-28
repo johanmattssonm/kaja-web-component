@@ -460,20 +460,20 @@ fn create_component(struct_item: &ItemStruct, tag_lit: &LitStr) -> proc_macro2::
         Span::call_site(),
     );
 
-    let (setter_arms, getter_arms, validator_arms, observed_attributes) = match &struct_item.fields
-    {
-        Fields::Named(fields) => {
-            let attribute_fields: Vec<_> = fields
-                .named
-                .iter()
-                .filter_map(|field| {
-                    let field_ident = field.ident.as_ref()?;
-                    let attribute_name = attribute_name_for_field(field)?;
-                    Some((field_ident, &field.ty, attribute_name))
-                })
-                .collect();
+    let (setter_arms, getter_arms, validator_arms, observed_attributes, attribute_accessors) =
+        match &struct_item.fields {
+            Fields::Named(fields) => {
+                let attribute_fields: Vec<_> = fields
+                    .named
+                    .iter()
+                    .filter_map(|field| {
+                        let field_ident = field.ident.as_ref()?;
+                        let attribute_name = attribute_name_for_field(field)?;
+                        Some((field_ident, &field.ty, attribute_name))
+                    })
+                    .collect();
 
-            let setter_arms = attribute_fields.iter().map(
+                let setter_arms = attribute_fields.iter().map(
                 |(field_ident, field_ty, attribute_name)| {
                     quote! {
                         #attribute_name => {
@@ -483,38 +483,67 @@ fn create_component(struct_item: &ItemStruct, tag_lit: &LitStr) -> proc_macro2::
                 },
             );
 
-            let getter_arms = attribute_fields
-                .iter()
-                .map(|(field_ident, _, attribute_name)| {
-                    quote! {
-                        #attribute_name => Self::to_attribute_string(&self.#field_ident)
-                    }
+                let getter_arms =
+                    attribute_fields
+                        .iter()
+                        .map(|(field_ident, _, attribute_name)| {
+                            quote! {
+                                #attribute_name => Self::to_attribute_string(&self.#field_ident)
+                            }
+                        });
+
+                let validator_arms =
+                    attribute_fields
+                        .iter()
+                        .map(|(_, field_ty, attribute_name)| {
+                            quote! {
+                                #attribute_name => {
+                                    let _: #field_ty = Self::parse_attribute_value(value)?;
+                                }
+                            }
+                        });
+
+                let observed_attributes = attribute_fields.iter().map(|(_, _, attribute_name)| {
+                    let field_name = LitStr::new(attribute_name, Span::call_site());
+                    quote! { #field_name }
                 });
 
-            let validator_arms = attribute_fields
-                .iter()
-                .map(|(_, field_ty, attribute_name)| {
-                    quote! {
-                        #attribute_name => {
-                            let _: #field_ty = Self::parse_attribute_value(value)?;
+                let attribute_accessors = attribute_fields.iter().map(
+                    |(field_ident, field_ty, attribute_name)| {
+                        let setter_ident =
+                            Ident::new(&format!("set_attribute_{}", field_ident), field_ident.span());
+                        let getter_ident =
+                            Ident::new(&format!("get_attribute_{}", field_ident), field_ident.span());
+
+                        quote! {
+                            fn #setter_ident(&self, value: #field_ty) {
+                                let Some(attribute_value) = #struct_ident::to_attribute_string(&value) else {
+                                    ::gloo::console::error!("Failed to serialize attribute:", #attribute_name);
+                                    return;
+                                };
+
+                                if self.set_attribute_string(#attribute_name, &attribute_value).is_err() {
+                                    ::gloo::console::error!("Failed to set attribute:", #attribute_name);
+                                }
+                            }
+
+                            fn #getter_ident(&self) -> #field_ty {
+                                self.borrow().#field_ident.clone()
+                            }
                         }
-                    }
-                });
+                    },
+                );
 
-            let observed_attributes = attribute_fields.iter().map(|(_, _, attribute_name)| {
-                let field_name = LitStr::new(attribute_name, Span::call_site());
-                quote! { #field_name }
-            });
-
-            (
-                quote! { #(#setter_arms,)* },
-                quote! { #(#getter_arms,)* },
-                quote! { #(#validator_arms,)* },
-                quote! { #(#observed_attributes,)* },
-            )
-        }
-        _ => (quote! {}, quote! {}, quote! {}, quote! {}),
-    };
+                (
+                    quote! { #(#setter_arms,)* },
+                    quote! { #(#getter_arms,)* },
+                    quote! { #(#validator_arms,)* },
+                    quote! { #(#observed_attributes,)* },
+                    quote! { #(#attribute_accessors)* },
+                )
+            }
+            _ => (quote! {}, quote! {}, quote! {}, quote! {}, quote! {}),
+        };
 
     let struct_name_lit = LitStr::new(&struct_ident.to_string(), Span::call_site());
     let vis = &struct_item.vis;
@@ -569,7 +598,7 @@ fn create_component(struct_item: &ItemStruct, tag_lit: &LitStr) -> proc_macro2::
                 Ok(())
             }
 
-            fn get_attribute(&self, name: &str) -> Option<String> {
+            fn try_get_attribute(&self, name: &str) -> Option<String> {
                 match name {
                     #getter_arms
                     _ => {
@@ -579,7 +608,7 @@ fn create_component(struct_item: &ItemStruct, tag_lit: &LitStr) -> proc_macro2::
                 }
             }
 
-            fn try_get_attribute(&self, name: &str) -> String {
+            fn get_attribute(&self, name: &str) -> String {
                 return self.get_attribute(name).unwrap_or_default();
             }
 
@@ -754,6 +783,8 @@ fn create_component(struct_item: &ItemStruct, tag_lit: &LitStr) -> proc_macro2::
             fn get_content(&self) -> String {
                 self.try_get_content().unwrap_or_default()
             }
+
+            #attribute_accessors
         }
 
         impl ::kaja_web::ComponentHandle for #component_ident {
