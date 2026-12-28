@@ -9,6 +9,10 @@ use proc_macro as pm;
 /// struct Main {
 ///     #[attribute]
 ///     test: bool,
+///
+///     #[attribute]
+///     #[getter]
+///     test: bool,
 /// }
 ///
 /// impl Component for MainComponent {

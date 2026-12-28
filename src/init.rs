@@ -1,8 +1,9 @@
 use proc_macro as pm;
 use proc_macro2::Span;
 use quote::quote;
+use syn::parse::ParseStream;
 use syn::parse2;
-use syn::{Attribute, Fields, Ident, ItemStruct, LitStr};
+use syn::{Attribute, Fields, Ident, ItemStruct, LitStr, Token};
 
 pub fn component_impl(attr: pm::TokenStream, item: pm::TokenStream) -> pm::TokenStream {
     // Parse this #[component("my-tag")]) for a struct
@@ -97,7 +98,7 @@ fn sanitize_component_struct(struct_item: &ItemStruct) -> ItemStruct {
         for field in &mut fields.named {
             field
                 .attrs
-                .retain(|attr| !attr.path().is_ident("attribute"));
+                .retain(|attr| !has_attribute_marker(attr) && !has_getter_marker(attr));
         }
     }
 
@@ -418,29 +419,118 @@ fn has_attribute_marker(attr: &Attribute) -> bool {
     attr.path().is_ident("attribute")
 }
 
-fn attribute_name_for_field(field: &syn::Field) -> Option<String> {
+fn has_getter_marker(attr: &Attribute) -> bool {
+    attr.path().is_ident("getter")
+}
+
+fn is_option(ty: &syn::Type) -> bool {
+    matches!(ty, syn::Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == "Option"))
+}
+
+/// Parses `#[attribute]`, `#[attribute("name")]`, `#[attribute(getter)]` or `#[attribute("name", getter)]`.
+fn parse_attribute_args(attr: &Attribute) -> (Option<String>, bool) {
+    attr.parse_args_with(|input: ParseStream| {
+        let mut name = None;
+        let mut getter = false;
+
+        while !input.is_empty() {
+            if input.peek(LitStr) {
+                name = Some(input.parse::<LitStr>()?.value());
+            } else {
+                let ident: Ident = input.parse()?;
+                if ident == "getter" {
+                    getter = true;
+                } else {
+                    return Err(syn::Error::new_spanned(ident, "expected `getter`"));
+                }
+            }
+
+            if !input.is_empty() {
+                input.parse::<Token![,]>()?;
+            }
+        }
+
+        Ok((name, getter))
+    })
+    .unwrap_or((None, false))
+}
+
+fn attribute_name_for_field(field: &syn::Field) -> Option<(String, bool)> {
     let field_name = field.ident.as_ref()?.to_string();
     let mut has_attribute = false;
     let mut explicit_name: Option<String> = None;
+    let mut has_getter = false;
 
     for attr in &field.attrs {
+        if has_getter_marker(attr) {
+            has_getter = true;
+            continue;
+        }
+
         if !has_attribute_marker(attr) {
             continue;
         }
 
         has_attribute = true;
 
-        if let Ok(custom_name) = attr.parse_args::<LitStr>() {
-            explicit_name = Some(custom_name.value());
+        let (custom_name, getter) = parse_attribute_args(attr);
+        if custom_name.is_some() {
+            explicit_name = custom_name;
         }
+        has_getter |= getter;
     }
 
-    if let Some(name) = explicit_name {
-        Some(name)
+    let name = if let Some(name) = explicit_name {
+        name
     } else if has_attribute {
-        Some(field_name)
+        field_name
     } else {
-        None
+        return None;
+    };
+
+    Some((name, has_getter))
+}
+
+/// Generates `set_<field>` and, when `#[getter]` is present, `get_<field>`.
+fn attribute_accessor_quote(
+    struct_ident: &Ident,
+    field_ident: &Ident,
+    field_ty: &syn::Type,
+    attribute_name: &str,
+    has_getter: bool,
+) -> proc_macro2::TokenStream {
+    let setter_ident = Ident::new(&format!("set_{}", field_ident), field_ident.span());
+    let getter_ident = Ident::new(&format!("get_{}", field_ident), field_ident.span());
+
+    let getter = if !has_getter {
+        quote! {}
+    } else if is_option(field_ty) {
+        quote! {
+            fn #getter_ident(&self) -> #field_ty {
+                self.borrow().#field_ident.clone()
+            }
+        }
+    } else {
+        quote! {
+            fn #getter_ident(&self) -> Option<#field_ty> {
+                Some(self.borrow().#field_ident.clone())
+            }
+        }
+    };
+
+    quote! {
+        fn #setter_ident(&self, value: #field_ty) {
+            let Some(attribute_value) = #struct_ident::to_attribute_string(&value) else {
+                ::gloo::console::error!("Failed to serialize attribute:", #attribute_name);
+                return;
+            };
+
+            if self.set_attribute_string(#attribute_name, &attribute_value).is_err() {
+                ::gloo::console::error!("Failed to set attribute:", #attribute_name);
+            }
+        }
+
+        #getter
     }
 }
 
@@ -468,13 +558,13 @@ fn create_component(struct_item: &ItemStruct, tag_lit: &LitStr) -> proc_macro2::
                     .iter()
                     .filter_map(|field| {
                         let field_ident = field.ident.as_ref()?;
-                        let attribute_name = attribute_name_for_field(field)?;
-                        Some((field_ident, &field.ty, attribute_name))
+                        let (attribute_name, has_getter) = attribute_name_for_field(field)?;
+                        Some((field_ident, &field.ty, attribute_name, has_getter))
                     })
                     .collect();
 
                 let setter_arms = attribute_fields.iter().map(
-                |(field_ident, field_ty, attribute_name)| {
+                |(field_ident, field_ty, attribute_name, _)| {
                     quote! {
                         #attribute_name => {
                             self.#field_ident = Self::parse_attribute_value::<#field_ty>(value)?;
@@ -486,7 +576,7 @@ fn create_component(struct_item: &ItemStruct, tag_lit: &LitStr) -> proc_macro2::
                 let getter_arms =
                     attribute_fields
                         .iter()
-                        .map(|(field_ident, _, attribute_name)| {
+                        .map(|(field_ident, _, attribute_name, _)| {
                             quote! {
                                 #attribute_name => Self::to_attribute_string(&self.#field_ident)
                             }
@@ -495,7 +585,7 @@ fn create_component(struct_item: &ItemStruct, tag_lit: &LitStr) -> proc_macro2::
                 let validator_arms =
                     attribute_fields
                         .iter()
-                        .map(|(_, field_ty, attribute_name)| {
+                        .map(|(_, field_ty, attribute_name, _)| {
                             quote! {
                                 #attribute_name => {
                                     let _: #field_ty = Self::parse_attribute_value(value)?;
@@ -503,34 +593,21 @@ fn create_component(struct_item: &ItemStruct, tag_lit: &LitStr) -> proc_macro2::
                             }
                         });
 
-                let observed_attributes = attribute_fields.iter().map(|(_, _, attribute_name)| {
-                    let field_name = LitStr::new(attribute_name, Span::call_site());
-                    quote! { #field_name }
-                });
+                let observed_attributes =
+                    attribute_fields.iter().map(|(_, _, attribute_name, _)| {
+                        let field_name = LitStr::new(attribute_name, Span::call_site());
+                        quote! { #field_name }
+                    });
 
                 let attribute_accessors = attribute_fields.iter().map(
-                    |(field_ident, field_ty, attribute_name)| {
-                        let setter_ident =
-                            Ident::new(&format!("set_attribute_{}", field_ident), field_ident.span());
-                        let getter_ident =
-                            Ident::new(&format!("get_attribute_{}", field_ident), field_ident.span());
-
-                        quote! {
-                            fn #setter_ident(&self, value: #field_ty) {
-                                let Some(attribute_value) = #struct_ident::to_attribute_string(&value) else {
-                                    ::gloo::console::error!("Failed to serialize attribute:", #attribute_name);
-                                    return;
-                                };
-
-                                if self.set_attribute_string(#attribute_name, &attribute_value).is_err() {
-                                    ::gloo::console::error!("Failed to set attribute:", #attribute_name);
-                                }
-                            }
-
-                            fn #getter_ident(&self) -> #field_ty {
-                                self.borrow().#field_ident.clone()
-                            }
-                        }
+                    |(field_ident, field_ty, attribute_name, has_getter)| {
+                        attribute_accessor_quote(
+                            struct_ident,
+                            field_ident,
+                            field_ty,
+                            attribute_name,
+                            *has_getter,
+                        )
                     },
                 );
 
@@ -608,8 +685,8 @@ fn create_component(struct_item: &ItemStruct, tag_lit: &LitStr) -> proc_macro2::
                 }
             }
 
-            fn get_attribute(&self, name: &str) -> String {
-                return self.get_attribute(name).unwrap_or_default();
+            fn get_attribute(&self, name: &str) -> Option<String> {
+                self.try_get_attribute(name)
             }
 
             fn parse_attribute_value<T: ::kaja_web::serde::de::DeserializeOwned>(value: &str) -> std::result::Result<T, kaja_web::Error> {
@@ -774,14 +851,14 @@ fn create_component(struct_item: &ItemStruct, tag_lit: &LitStr) -> proc_macro2::
                 <Self as ::kaja_web::ComponentHandle>::get_id(self)
             }
 
-            fn get_content(&self) -> Option<String> {
+            fn try_get_content(&self) -> Option<String> {
                 let id = self.get_id();
                 let tag = get_element_by_id(&id)?;
                 Some(tag.inner_html())
             }
 
-            fn try_get_content(&self) -> String {
-                self.get_content().unwrap_or_default()
+            fn get_content(&self) -> String {
+                self.try_get_content().unwrap_or_default()
             }
 
             #attribute_accessors
@@ -881,11 +958,11 @@ fn create_component(struct_item: &ItemStruct, tag_lit: &LitStr) -> proc_macro2::
                 self.handle.borrow().id.clone()
             }
 
-            fn get_content(&self) -> Option<String> {
+            fn get_content(&self) -> String {
                 #component_ident::get_content(self)
             }
 
-            fn try_get_content(&self) -> String {
+            fn try_get_content(&self) -> Option<String> {
                 #component_ident::try_get_content(self)
             }
         }
