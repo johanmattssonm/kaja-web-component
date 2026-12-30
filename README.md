@@ -11,6 +11,7 @@ These crates are useful:
 cargo add kaja-web
 cargo add kaja-html-macro
 cargo add kaja-callback-macro
+cargo add kaja-web-component
 cargo add wasm-bindgen
 cargo add inventory
 cargo add web-sys
